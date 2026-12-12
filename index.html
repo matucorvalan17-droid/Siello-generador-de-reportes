@@ -387,6 +387,35 @@ function loadBranding(){
   catch{return {...DEFAULT_BRANDING}}
 }
 function saveBranding(b){try{localStorage.setItem(BK,JSON.stringify(b))}catch(e){console.warn('localStorage lleno (branding):',e);}}
+function shrinkDataUrl(src,max=1920,q=.88){
+  return new Promise(res=>{
+    const img=new Image();
+    img.onload=()=>{
+      try{
+        const k=Math.min(1,max/Math.max(img.width,img.height));
+        const c=document.createElement('canvas');
+        c.width=Math.round(img.width*k);c.height=Math.round(img.height*k);
+        c.getContext('2d').drawImage(img,0,0,c.width,c.height);
+        let out=c.toDataURL('image/webp',q);
+        if(!out.startsWith('data:image/webp'))out=c.toDataURL('image/png');
+        res(out.length<src.length?out:src);
+      }catch(e){res(src);}
+    };
+    img.onerror=()=>res(src);
+    img.src=src;
+  });
+}
+function shrinkImage(file,max,cb){
+  const r=new FileReader();
+  r.onload=ev=>shrinkDataUrl(ev.target.result,max).then(cb);
+  r.readAsDataURL(file);
+}
+async function compactImages(v){
+  if(typeof v==='string')return v.startsWith('data:image')&&v.length>300000?await shrinkDataUrl(v,1920):v;
+  if(Array.isArray(v))return Promise.all(v.map(compactImages));
+  if(v&&typeof v==='object'){const o={};for(const k of Object.keys(v))o[k]=await compactImages(v[k]);return o;}
+  return v;
+}
 function newReport(brand='siello'){
   const id=crypto.randomUUID?crypto.randomUUID():Math.random().toString(36).slice(2)+Date.now();
   return{id,brand,createdAt:new Date().toISOString(),updatedAt:new Date().toISOString(),
@@ -749,7 +778,7 @@ function PhotoUpload({value,onChange,label}){
   const ref=useRef();
   function handleFile(e){
     const f=e.target.files?.[0]; if(!f) return;
-    const r=new FileReader(); r.onload=ev=>onChange(ev.target.result); r.readAsDataURL(f);
+    shrinkImage(f,1920,onChange);
   }
   return(
     <div onClick={()=>ref.current?.click()}
@@ -1000,7 +1029,7 @@ function Step1({report,onChange,lang}){
                 </div>
                 <input type="file" accept="image/*" style={{display:'none'}}
                   onChange={e=>{const f=e.target.files[0];if(!f)return;
-                    const r2=new FileReader();r2.onload=ev=>onChange({clubLogo:ev.target.result});r2.readAsDataURL(f);}}/>
+                    shrinkImage(f,400,url=>onChange({clubLogo:url}));}}/>
               </label>
               {report.clubLogo&&(
                 <button onClick={()=>onChange({clubLogo:''})}
@@ -1285,9 +1314,7 @@ function StepTrayectoria({report,onChange,lang}){
                     <input type="file" accept="image/*" style={{display:'none'}}
                       onChange={e=>{
                         const f=e.target.files[0];if(!f)return;
-                        const r=new FileReader();
-                        r.onload=ev=>{const next=[...T.clubs];next[i]={...c,img:ev.target.result};upd({clubs:next});};
-                        r.readAsDataURL(f);
+                        shrinkImage(f,400,url=>{const next=[...T.clubs];next[i]={...c,img:url};upd({clubs:next});});
                       }}/>
                   </label>
                   <div style={{flex:1,display:'flex',flexDirection:'column',gap:6}}>
@@ -2311,9 +2338,7 @@ function LogoUploadField({label,sub,value,fallback,fallbackInvert,onUpload,onRem
         <div style={{display:'flex',flexDirection:'column',gap:8}}>
           <input type="file" accept="image/*"
             onChange={e=>{const f=e.target.files?.[0];if(!f)return;
-              const reader=new FileReader();
-              reader.onload=()=>onUpload(reader.result);
-              reader.readAsDataURL(f);
+              shrinkImage(f,800,onUpload);
               e.target.value='';}}
             style={{display:'none'}} id={inputId}/>
           <label htmlFor={inputId} className="btn-gold"
@@ -2480,237 +2505,119 @@ function newCover(){
 }
 
 function CoverPreview16x9({cover,lang}){
-  const name=cover.playerName||'Nombre del Jugador';
+  const es=lang==='es';
+  const GOLD='#F5A623';
+  const name=(cover.playerName||'').trim();
+  const parts=name.split(/\s+/).filter(Boolean);
+  const firstName=parts.length>1?parts[0]:'';
+  const lastName=parts.length>1?parts.slice(1).join(' '):(parts[0]||(es?'JUGADOR':'PLAYER'));
   const pos=translatePos(lang,cover.position)||cover.position||'';
   const dob=fmtDateNum(cover.dateOfBirth)||'';
   const age=calcAge(cover.dateOfBirth);
-  const parts=name.trim().split(/\s+/);
-  const firstName=parts[0]||'';
-  const lastName=parts.slice(1).join(' ')||'';
+  const foot=cover.foot?(es?cover.foot:cover.foot==='Diestro'?'Right':cover.foot==='Zurdo'?'Left':'Both'):'';
+  const lastSize=Math.max(64,Math.min(132,Math.floor(640/(Math.max(lastName.length,4)*0.62))));
+  const stats=[
+    dob&&{l:es?'NACIMIENTO':'BORN',v:age?`${dob} · ${age}`:dob},
+    cover.height&&{l:es?'ALTURA':'HEIGHT',v:`${cover.height} ${cover.heightUnit||'cm'}`},
+    cover.weight&&{l:es?'PESO':'WEIGHT',v:`${cover.weight} ${cover.weightUnit||'kg'}`},
+    foot&&{l:es?'PIE HÁBIL':'FOOT',v:foot},
+    cover.nationality&&{l:es?'NACIONALIDAD':'NATIONALITY',v:cover.nationality},
+    cover.passport&&{l:es?'PASAPORTE':'PASSPORT',v:cover.passport},
+    cover.classOf&&{l:'CLASS OF',v:cover.classOf},
+    cover.gpa&&{l:'GPA',v:cover.gpa},
+  ].filter(Boolean);
+  const clubs=(cover.clubHistory||[]).filter(c=>c.club||c.logo).slice(0,4);
   return(
-    <div id="cover-16x9" style={{width:1280,height:720,overflow:'hidden',
-      position:'relative',background:'#050508',fontFamily:'var(--font)',
-      color:'#fff',userSelect:'none',flexShrink:0}}>
-      {/* Background */}
+    <div id="cover-16x9" style={{width:1280,height:720,overflow:'hidden',position:'relative',
+      background:'#06060A',fontFamily:'var(--font)',color:'#fff',userSelect:'none',flexShrink:0}}>
       <div style={{position:'absolute',inset:0,
-        background:'linear-gradient(125deg,#0A0A0A 0%,#111111 50%,#0A0A0A 100%)'}}/>
-      {/* Subtle grid overlay */}
-      <div style={{position:'absolute',inset:0,opacity:.04,
-        backgroundImage:'linear-gradient(rgba(255,255,255,.5) 1px,transparent 1px),'+
-          'linear-gradient(90deg,rgba(255,255,255,.5) 1px,transparent 1px)',
-        backgroundSize:'60px 60px'}}/>
-      {/* Player photo - full canvas, gradient overlay kills left side seamlessly */}
+        background:'radial-gradient(circle at 74% 52%,rgba(245,166,35,.30) 0%,rgba(245,166,35,.08) 32%,transparent 60%),linear-gradient(135deg,#0B0B10 0%,#06060A 60%)'}}/>
+      <div style={{position:'absolute',top:-120,bottom:-120,left:700,width:210,
+        transform:'skewX(-14deg)',background:'linear-gradient(180deg,rgba(245,166,35,.9),rgba(251,146,60,.55))',opacity:.85}}/>
+      <div style={{position:'absolute',top:-120,bottom:-120,left:930,width:26,
+        transform:'skewX(-14deg)',background:'rgba(245,166,35,.45)'}}/>
+      <div style={{position:'absolute',left:-10,bottom:-58,fontSize:250,fontWeight:900,
+        letterSpacing:'-.04em',lineHeight:1,whiteSpace:'nowrap',textTransform:'uppercase',
+        color:'transparent',WebkitTextStroke:'2px rgba(255,255,255,.07)'}}>{lastName}</div>
+
       {cover.photoUrl&&(
         <>
           <img src={cover.photoUrl} draggable={false}
-            style={{position:'absolute',
-              left:`${cover.photoX??70}%`,top:`${cover.photoY??50}%`,
+            style={{position:'absolute',left:`${cover.photoX??70}%`,top:`${cover.photoY??50}%`,
               height:`${cover.photoZoom??100}%`,width:'auto',maxWidth:'none',
-              transform:'translate(-50%,-50%)',pointerEvents:'none'}}/>
-          {/* Single full-width overlay: pure black left, fades to transparent right */}
+              transform:'translate(-50%,-50%)',pointerEvents:'none',
+              filter:'drop-shadow(0 20px 40px rgba(0,0,0,.6))',
+              WebkitMaskImage:'linear-gradient(90deg,transparent 0%,#000 22%,#000 100%)',
+              maskImage:'linear-gradient(90deg,transparent 0%,#000 22%,#000 100%)'}}/>
           <div style={{position:'absolute',inset:0,
-            background:'linear-gradient(90deg,rgba(0,0,0,.92) 0%,rgba(0,0,0,.8) 30%,rgba(0,0,0,.45) 48%,rgba(0,0,0,.12) 65%,transparent 80%)'}}/>
-          {/* Bottom vignette */}
+            background:'linear-gradient(90deg,rgba(6,6,10,.95) 0%,rgba(6,6,10,.8) 34%,rgba(6,6,10,.25) 52%,transparent 64%)'}}/>
           <div style={{position:'absolute',inset:0,
-            background:'linear-gradient(0deg,rgba(0,0,0,.45) 0%,transparent 30%)'}}/>
+            background:'linear-gradient(0deg,rgba(6,6,10,.75) 0%,transparent 26%)'}}/>
         </>
       )}
 
-      {/* Gold borders — rendered above photo */}
-      {/* Left gold accent bar */}
-      <div style={{position:'absolute',left:0,top:0,bottom:0,width:6,zIndex:2,
-        background:'linear-gradient(180deg,#F5A623 0%,#FB923C 60%,rgba(251,146,60,.2) 100%)'}}/>
-      {/* Top line - full width solid gold */}
-      <div style={{position:'absolute',top:0,left:0,right:0,height:3,zIndex:2,
-        background:'#F5A623'}}/>
-      {/* Bottom line */}
-      <div style={{position:'absolute',bottom:0,left:0,right:0,height:2,zIndex:2,
-        background:'rgba(245,166,35,.5)'}}/>
+      <div style={{position:'absolute',top:0,left:0,right:0,height:5,
+        background:`linear-gradient(90deg,${GOLD},#FB923C 60%,rgba(251,146,60,0))`}}/>
 
-      {/* Siello logo top-left */}
-      <div style={{position:'absolute',top:40,left:36,display:'flex',alignItems:'center',gap:12}}>
-        <img src={SIELLO_REPORT_URL} style={{height:38,objectFit:'contain'}}/>
-        <div style={{width:1,height:30,background:'rgba(245,166,35,.35)'}}/>
-        <div style={{fontSize:10,fontWeight:700,letterSpacing:'.22em',
-          color:'rgba(255,255,255,.45)',textTransform:'uppercase',lineHeight:1.4}}>
-          HIGHLIGHTS<br/>VIDEO
+      <div style={{position:'absolute',top:36,left:52,display:'flex',alignItems:'center',gap:16}}>
+        <img src={SIELLO_REPORT_URL} style={{height:40,objectFit:'contain'}}/>
+        <div style={{display:'flex',alignItems:'center',gap:8,background:GOLD,color:'#000',
+          borderRadius:999,padding:'7px 16px 7px 12px',fontSize:13,fontWeight:900,letterSpacing:'.14em'}}>
+          <div style={{width:0,height:0,borderTop:'6px solid transparent',
+            borderBottom:'6px solid transparent',borderLeft:'10px solid #000'}}/>
+          HIGHLIGHTS
         </div>
       </div>
 
-
-      {/* Main content */}
-      <div style={{position:'absolute',left:56,right:560,top:0,bottom:0,
-        display:'flex',flexDirection:'column',justifyContent:'center',paddingLeft:14}}>
-
-        {/* Position badge */}
+      <div style={{position:'absolute',left:52,top:118,width:640,display:'flex',flexDirection:'column'}}>
         {pos&&(
-          <div style={{display:'inline-flex',alignItems:'center',gap:7,
-            background:'rgba(245,166,35,.1)',border:'1px solid rgba(245,166,35,.28)',
-            borderRadius:5,padding:'5px 14px',marginBottom:22,alignSelf:'flex-start'}}>
-            <div style={{width:5,height:5,borderRadius:'50%',background:'#F5A623'}}/>
-            <span style={{fontSize:13,fontWeight:700,letterSpacing:'.16em',
-              textTransform:'uppercase',color:'#F5A623'}}>{pos}</span>
-          </div>
+          <div style={{alignSelf:'flex-start',fontSize:15,fontWeight:800,letterSpacing:'.2em',
+            textTransform:'uppercase',color:GOLD,borderLeft:`4px solid ${GOLD}`,
+            paddingLeft:12,marginBottom:14}}>{pos}</div>
         )}
+        {firstName&&(
+          <div style={{fontSize:52,fontWeight:800,letterSpacing:'.02em',textTransform:'uppercase',
+            lineHeight:1,color:'rgba(255,255,255,.92)'}}>{firstName}</div>
+        )}
+        <div style={{fontSize:lastSize,fontWeight:900,letterSpacing:'-.02em',textTransform:'uppercase',
+          lineHeight:.92,color:GOLD,textShadow:'0 6px 40px rgba(245,166,35,.35)',
+          marginBottom:26,whiteSpace:'nowrap'}}>{lastName}</div>
 
-        {/* Name */}
-        <div style={{marginBottom:18,lineHeight:1}}>
-          {firstName&&(
-            <div style={{fontSize:88,fontWeight:900,letterSpacing:'-.03em',
-              color:'rgba(255,255,255,.92)',textShadow:'0 4px 48px rgba(0,0,0,.8)',
-              lineHeight:.9}}>{firstName}</div>
-          )}
-          {lastName&&(
-            <div style={{fontSize:88,fontWeight:900,letterSpacing:'-.03em',
-              color:'#F5A623',textShadow:'0 4px 48px rgba(0,0,0,.8)',
-              lineHeight:.95}}>{lastName}</div>
-          )}
-          {!firstName&&!lastName&&(
-            <div style={{fontSize:72,fontWeight:900,color:'rgba(255,255,255,.3)'}}>
-              {lang==='es'?'Nombre Jugador':'Player Name'}
-            </div>
-          )}
-        </div>
-
-        {/* Divider */}
-        <div style={{width:64,height:2,background:'rgba(245,166,35,.5)',
-          borderRadius:1,marginBottom:22}}/>
-
-        {/* Stats grid */}
-        <div style={{display:'flex',flexWrap:'wrap',gap:'16px 32px',marginBottom:18}}>
-          {dob&&(
-            <div>
-              <div style={{fontSize:10,fontWeight:700,letterSpacing:'.15em',
-                color:'rgba(255,255,255,.35)',textTransform:'uppercase',marginBottom:5}}>
-                {lang==='es'?'NACIMIENTO':'BORN'}
-              </div>
-              <div style={{fontSize:23,fontWeight:700,color:'rgba(255,255,255,.85)'}}>
-                {dob}{age?` · ${age} ${lang==='es'?'años':'yrs'}`:''}
-              </div>
-            </div>
-          )}
-          {(cover.height||cover.weight)&&(
-            <div>
-              <div style={{fontSize:10,fontWeight:700,letterSpacing:'.15em',
-                color:'rgba(255,255,255,.35)',textTransform:'uppercase',marginBottom:5}}>
-                {lang==='es'?'FÍSICO':'PHYSICAL'}
-              </div>
-              <div style={{fontSize:23,fontWeight:700,color:'rgba(255,255,255,.85)'}}>
-                {[cover.height&&`${cover.height} ${cover.heightUnit||'cm'}`,cover.weight&&`${cover.weight} ${cover.weightUnit||'kg'}`]
-                  .filter(Boolean).join(' / ')}
-              </div>
-            </div>
-          )}
-          {cover.nationality&&(
-            <div>
-              <div style={{fontSize:10,fontWeight:700,letterSpacing:'.15em',
-                color:'rgba(255,255,255,.35)',textTransform:'uppercase',marginBottom:5}}>
-                {lang==='es'?'NACIONALIDAD':'NATIONALITY'}
-              </div>
-              <div style={{fontSize:23,fontWeight:700,color:'rgba(255,255,255,.85)'}}>
-                {cover.nationality}
-              </div>
-            </div>
-          )}
-          {cover.passport&&(
-            <div>
-              <div style={{fontSize:10,fontWeight:700,letterSpacing:'.15em',
-                color:'rgba(255,255,255,.35)',textTransform:'uppercase',marginBottom:5}}>
-                {lang==='es'?'PASAPORTE':'PASSPORT'}
-              </div>
-              <div style={{fontSize:23,fontWeight:700,color:'rgba(255,255,255,.85)'}}>
-                {cover.passport}
-              </div>
-            </div>
-          )}
-          {cover.classOf&&(
-            <div>
-              <div style={{fontSize:10,fontWeight:700,letterSpacing:'.15em',
-                color:'rgba(255,255,255,.35)',textTransform:'uppercase',marginBottom:5}}>
-                CLASS OF
-              </div>
-              <div style={{fontSize:23,fontWeight:700,color:'rgba(255,255,255,.85)'}}>
-                {cover.classOf}
-              </div>
-            </div>
-          )}
-          {cover.gpa&&(
-            <div>
-              <div style={{fontSize:10,fontWeight:700,letterSpacing:'.15em',
-                color:'rgba(255,255,255,.35)',textTransform:'uppercase',marginBottom:5}}>
-                GPA
-              </div>
-              <div style={{fontSize:23,fontWeight:700,color:'rgba(255,255,255,.85)'}}>
-                {cover.gpa}
-              </div>
-            </div>
-          )}
-          {cover.foot&&(
-            <div>
-              <div style={{fontSize:10,fontWeight:700,letterSpacing:'.15em',
-                color:'rgba(255,255,255,.35)',textTransform:'uppercase',marginBottom:5}}>
-                {lang==='es'?'PIE HÁBIL':'DOMINANT FOOT'}
-              </div>
-              <div style={{fontSize:23,fontWeight:700,color:'rgba(255,255,255,.85)'}}>
-                {lang==='es'
-                  ? cover.foot
-                  : cover.foot==='Diestro'?'Right':cover.foot==='Zurdo'?'Left':'Both'}
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* Club history */}
-        {(cover.clubHistory||[]).length>0&&(
-          <div style={{display:'flex',flexDirection:'column',gap:5}}>
-            {(cover.clubHistory||[]).map((entry,i)=>(
-              <div key={i} style={{display:'flex',alignItems:'center',gap:10}}>
-                <div style={{width:i===0?24:14,height:2,
-                  background:`rgba(245,166,35,${i===0?.5:.25})`,borderRadius:1,flexShrink:0}}/>
-                <div style={{fontSize:i===0?20:18,fontWeight:i===0?700:600,
-                  color:`rgba(255,255,255,${i===0?.75:.5})`,letterSpacing:'.03em',
-                  display:'flex',alignItems:'center',gap:12}}>
-                  {entry.logo&&(
-                    <img src={entry.logo} style={{height:i===0?56:46,width:i===0?56:46,
-                      objectFit:'contain',flexShrink:0}}/>
-                  )}
-                  <span>{entry.club}</span>
-                  {entry.seasons&&(
-                    <span style={{fontSize:14,color:'rgba(245,166,35,.65)',fontWeight:700}}>
-                      {entry.seasons}
-                    </span>
-                  )}
-                </div>
+        {stats.length>0&&(
+          <div style={{display:'flex',flexWrap:'wrap',gap:10,maxWidth:620}}>
+            {stats.map(s=>(
+              <div key={s.l} style={{background:'rgba(255,255,255,.06)',
+                border:'1px solid rgba(255,255,255,.12)',borderRadius:12,padding:'9px 16px',
+                minWidth:118}}>
+                <div style={{fontSize:10,fontWeight:800,letterSpacing:'.16em',color:GOLD,marginBottom:4}}>{s.l}</div>
+                <div style={{fontSize:21,fontWeight:800,color:'#fff',whiteSpace:'nowrap'}}>{s.v}</div>
               </div>
             ))}
           </div>
         )}
       </div>
 
-      {/* Watermark bottom-left */}
-      <div style={{position:'absolute',bottom:24,left:36,
-        fontSize:9,fontWeight:700,letterSpacing:'.22em',
-        color:'rgba(255,255,255,.15)',textTransform:'uppercase'}}>
-        SIELLO ACADEMY © {new Date().getFullYear()}
-      </div>
+      {clubs.length>0&&(
+        <div style={{position:'absolute',left:52,bottom:34,display:'flex',gap:10,alignItems:'stretch'}}>
+          {clubs.map((c,i)=>(
+            <div key={i} style={{display:'flex',alignItems:'center',gap:10,
+              background:i===0?'rgba(245,166,35,.14)':'rgba(0,0,0,.45)',
+              border:`1px solid ${i===0?'rgba(245,166,35,.6)':'rgba(255,255,255,.12)'}`,
+              borderRadius:12,padding:'8px 14px 8px 10px'}}>
+              {c.logo&&<img src={c.logo} style={{width:46,height:46,objectFit:'contain',flexShrink:0}}/>}
+              <div>
+                <div style={{fontSize:16,fontWeight:800,color:'#fff',whiteSpace:'nowrap'}}>{c.club}</div>
+                {c.seasons&&<div style={{fontSize:12,fontWeight:700,color:GOLD,marginTop:2}}>{c.seasons}</div>}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <div style={{position:'absolute',right:32,bottom:24,fontSize:10,fontWeight:800,
+        letterSpacing:'.24em',color:'rgba(255,255,255,.35)'}}>SIELLO ACADEMY © {new Date().getFullYear()}</div>
     </div>
   );
-}
-
-function shrinkImage(file,max,cb){
-  const r=new FileReader();
-  r.onload=ev=>{
-    const img=new Image();
-    img.onload=()=>{
-      const k=Math.min(1,max/Math.max(img.width,img.height));
-      const c=document.createElement('canvas');
-      c.width=Math.round(img.width*k);c.height=Math.round(img.height*k);
-      c.getContext('2d').drawImage(img,0,0,c.width,c.height);
-      cb(c.toDataURL('image/png'));
-    };
-    img.src=ev.target.result;
-  };
-  r.readAsDataURL(file);
 }
 
 function CoverEditor({cover,onUpdate,lang}){
@@ -2735,9 +2642,7 @@ function CoverEditor({cover,onUpdate,lang}){
   function endDrag(){dragging.current=false;}
   function u(k){return e=>onUpdate({[k]:e?.target?.value??e})}
   function uFile(file){
-    const r=new FileReader();
-    r.onload=ev=>onUpdate({photoUrl:ev.target.result});
-    r.readAsDataURL(file);
+    shrinkImage(file,1920,url=>onUpdate({photoUrl:url}));
   }
   const L=lang==='es'?{
     photo:'FOTO DEL JUGADOR',upload:'Subir foto',remove:'Quitar foto',
@@ -2926,7 +2831,7 @@ function CoverEditor({cover,onUpdate,lang}){
                     : <span style={{fontSize:8,color:'var(--dim)',textAlign:'center',lineHeight:1.2}}>LOGO</span>}
                   <input type="file" accept="image/*" style={{display:'none'}}
                     onChange={e=>{const f=e.target.files?.[0];e.target.value='';if(!f)return;
-                      shrinkImage(f,256,url=>{
+                      shrinkImage(f,400,url=>{
                         const next=(cover.clubHistory||[]).map((c,j)=>j===i?{...c,logo:url}:c);
                         onUpdate({clubHistory:next});
                       });}}/>
@@ -3132,6 +3037,20 @@ function App(){
   const reportsRef=React.useRef(reports);
   const coversRef=React.useRef(covers);
   const saveTimerRef=React.useRef(null);
+
+  React.useEffect(()=>{
+    (async()=>{
+      const origR=reportsRef.current,origC=coversRef.current;
+      const r=await compactImages(origR),c=await compactImages(origC);
+      const swap=(orig,done)=>prev=>prev.map(p=>{const i=orig.indexOf(p);return i>=0?done[i]:p;});
+      if(JSON.stringify(r).length<JSON.stringify(origR).length){
+        setReports(prev=>{const n=swap(origR,r)(prev);saveReports(n);return n;});
+      }
+      if(JSON.stringify(c).length<JSON.stringify(origC).length){
+        setCovers(prev=>{const n=swap(origC,c)(prev);saveCovers(n);return n;});
+      }
+    })();
+  },[]);
 
   // Keep refs in sync for emergency saves
   React.useEffect(()=>{reportsRef.current=reports;},[reports]);
