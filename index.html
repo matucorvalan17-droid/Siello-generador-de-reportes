@@ -2536,9 +2536,6 @@ function CoverPreview16x9({cover,lang}){
         transform:'skewX(-14deg)',background:'linear-gradient(180deg,rgba(245,166,35,.9),rgba(251,146,60,.55))',opacity:.85}}/>
       <div style={{position:'absolute',top:-120,bottom:-120,left:930,width:26,
         transform:'skewX(-14deg)',background:'rgba(245,166,35,.45)'}}/>
-      <div style={{position:'absolute',left:-10,bottom:-58,fontSize:250,fontWeight:900,
-        letterSpacing:'-.04em',lineHeight:1,whiteSpace:'nowrap',textTransform:'uppercase',
-        color:'transparent',WebkitTextStroke:'2px rgba(255,255,255,.07)'}}>{lastName}</div>
 
       {cover.photoUrl&&(
         <>
@@ -2556,11 +2553,15 @@ function CoverPreview16x9({cover,lang}){
         </>
       )}
 
+      <div style={{position:'absolute',left:-10,bottom:-58,fontSize:250,fontWeight:900,
+        letterSpacing:'-.04em',lineHeight:1,whiteSpace:'nowrap',textTransform:'uppercase',
+        color:'transparent',WebkitTextStroke:'2px rgba(255,255,255,.16)',pointerEvents:'none'}}>{lastName}</div>
+
       <div style={{position:'absolute',top:0,left:0,right:0,height:5,
         background:`linear-gradient(90deg,${GOLD},#FB923C 60%,rgba(251,146,60,0))`}}/>
 
       <div style={{position:'absolute',top:36,left:52,display:'flex',alignItems:'center',gap:16}}>
-        <img src={SIELLO_REPORT_URL} style={{height:40,objectFit:'contain'}}/>
+        {cover.showLogo&&<img src={SIELLO_REPORT_URL} style={{height:40,objectFit:'contain'}}/>}
         <div style={{display:'flex',alignItems:'center',gap:8,background:GOLD,color:'#000',
           borderRadius:999,padding:'7px 16px 7px 12px',fontSize:13,fontWeight:900,letterSpacing:'.14em'}}>
           <div style={{width:0,height:0,borderTop:'6px solid transparent',
@@ -2571,9 +2572,11 @@ function CoverPreview16x9({cover,lang}){
 
       <div style={{position:'absolute',left:52,top:118,width:640,display:'flex',flexDirection:'column'}}>
         {pos&&(
-          <div style={{alignSelf:'flex-start',fontSize:15,fontWeight:800,letterSpacing:'.2em',
-            textTransform:'uppercase',color:GOLD,borderLeft:`4px solid ${GOLD}`,
-            paddingLeft:12,marginBottom:14}}>{pos}</div>
+          <div style={{display:'flex',alignItems:'center',gap:14,marginBottom:16}}>
+            <div style={{width:44,height:3,borderRadius:2,background:GOLD}}/>
+            <span style={{fontSize:20,fontWeight:800,letterSpacing:'.28em',
+              textTransform:'uppercase',color:'#fff'}}>{pos}</span>
+          </div>
         )}
         {firstName&&(
           <div style={{fontSize:52,fontWeight:800,letterSpacing:'.02em',textTransform:'uppercase',
@@ -2715,6 +2718,12 @@ function CoverEditor({cover,onUpdate,lang}){
               )}
             </div>
           </div>
+          <label style={{display:'flex',alignItems:'center',gap:8,marginTop:12,
+            fontSize:11,color:'var(--muted)',cursor:'pointer'}}>
+            <input type="checkbox" checked={!!cover.showLogo} style={{accentColor:'#F5A623'}}
+              onChange={e=>onUpdate({showLogo:e.target.checked})}/>
+            {lang==='es'?'Mostrar logo de Siello Academy':'Show Siello Academy logo'}
+          </label>
           {cover.photoUrl&&(
             <div style={{marginTop:12,display:'flex',flexDirection:'column',gap:8}}>
               <div style={{fontSize:9,fontWeight:700,letterSpacing:'.1em',color:'var(--muted)'}}>
